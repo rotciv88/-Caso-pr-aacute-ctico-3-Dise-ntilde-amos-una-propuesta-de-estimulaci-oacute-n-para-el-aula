@@ -10,7 +10,6 @@
     <meta property="og:description" content="Propuesta práctica de estimulación para el aula.">
     <meta property="og:type" content="website">
     <meta property="og:url" content="https://rotciv88.github.io/-Caso-pr-aacute-ctico-3-Dise-ntilde-amos-una-propuesta-de-estimulaci-oacute-n-para-el-aula/">
-    <!-- URL de la imagen de previsualización codificada para espacios y dos puntos -->
     <meta property="og:image" content="https://rotciv88.github.io/-Caso-pr-aacute-ctico-3-Dise-ntilde-amos-una-propuesta-de-estimulaci-oacute-n-para-el-aula/Caso%20pr%C3%A1ctico%203%3A%20Dise%C3%B1amos%20una%20propuesta%20de%20estimulaci%C3%B3n%20para%20el%20aula.jpg">
 
     <style>
@@ -32,6 +31,7 @@
             text-align: center;
             padding: 10px;
             box-sizing: border-box;
+            scroll-behavior: smooth;
         }
 
         .page-wrapper {
@@ -83,28 +83,44 @@
 
     <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
     <script>
-        pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://unpkg.com/pdfjs-dist@3.11.174/build/pdf.worker.min.js';
+        // Worker desde cdnjs (misma versión que la librería principal, más estable en WebViews)
+        pdfjsLib.GlobalWorkerOptions.workerSrc =
+            'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
 
         // ⚠️ Nombre exacto del archivo PDF en tu repositorio (con acentos)
         const pdfUrl = 'Caso práctico 3: Diseñamos una propuesta de estimulación para el aula.pdf';
-        
+
+        // Token de generación: solo la última tarea puede escribir en el DOM
+        let renderToken = 0;
         let currentRenderTask = null;
+
+        // Guardamos referencias a los wrappers por índice de página (1-based) para enlaces internos
+        const pageWrappers = [];
 
         async function renderPDFWithLinks() {
             const container = document.getElementById('pdf-container');
+            const myToken = ++renderToken;
 
+            // Cancelar la tarea de renderizado anterior si aún está en curso
             if (currentRenderTask && typeof currentRenderTask.cancel === 'function') {
                 try { currentRenderTask.cancel(); } catch (e) {}
             }
 
-            container.innerHTML = '';
-
             try {
                 const pdf = await pdfjsLib.getDocument(pdfUrl).promise;
+                if (myToken !== renderToken) return; // otra tarea ganó mientras cargaba
+
                 const containerWidth = container.clientWidth - 20;
 
+                // Fragmento privado: la tarea vieja nunca toca el DOM visible
+                const frag = document.createDocumentFragment();
+                pageWrappers.length = 0;
+
                 for (let i = 1; i <= pdf.numPages; i++) {
+                    if (myToken !== renderToken) return; // abortar antes de la siguiente página
+
                     const page = await pdf.getPage(i);
+                    if (myToken !== renderToken) return;
 
                     const baseViewport = page.getViewport({ scale: 1.0 });
                     const scale = containerWidth / baseViewport.width;
@@ -112,6 +128,7 @@
 
                     const pageWrapper = document.createElement('div');
                     pageWrapper.className = 'page-wrapper';
+                    pageWrapper.dataset.pageNumber = i;
 
                     const canvas = document.createElement('canvas');
                     canvas.height = viewport.height;
@@ -125,62 +142,152 @@
                     annotationLayerDiv.style.height = viewport.height + 'px';
                     pageWrapper.appendChild(annotationLayerDiv);
 
-                    container.appendChild(pageWrapper);
+                    frag.appendChild(pageWrapper);
+                    pageWrappers[i] = pageWrapper;
 
                     const renderTask = page.render({ canvasContext: ctx, viewport: viewport });
                     currentRenderTask = renderTask;
                     await renderTask.promise;
 
+                    if (myToken !== renderToken) return; // abortar si perdimos la carrera
+
                     const annotations = await page.getAnnotations();
+                    if (myToken !== renderToken) return;
 
                     annotations.forEach(annot => {
-                        if (annot.subtype !== 'Link' || !annot.url) return;
+                        // --- Enlace externo (URL) ---
+                        if (annot.subtype === 'Link' && annot.url) {
+                            const rect = annot.rect;
+                            if (!rect || rect.length < 4) return;
 
-                        const rect = annot.rect;
-                        if (!rect || rect.length < 4) return;
+                            const [x1, y1, x2, y2] = rect;
+                            const p1 = viewport.convertToViewportPoint(x1, y1);
+                            const p2 = viewport.convertToViewportPoint(x2, y2);
 
-                        const [x1, y1, x2, y2] = rect;
-                        const point1 = viewport.convertToViewportPoint(x1, y1);
-                        const point2 = viewport.convertToViewportPoint(x2, y2);
+                            const left = Math.min(p1[0], p2[0]);
+                            const top = Math.min(p1[1], p2[1]);
+                            const width = Math.abs(p2[0] - p1[0]);
+                            const height = Math.abs(p2[1] - p1[1]);
+                            if (width === 0 || height === 0) return;
 
-                        const left = Math.min(point1[0], point2[0]);
-                        const top = Math.min(point1[1], point2[1]);
-                        const width = Math.abs(point2[0] - point1[0]);
-                        const height = Math.abs(point2[1] - point1[1]);
-
-                        if (width === 0 || height === 0) return;
-
-                        const link = document.createElement('a');
-                        link.href = annot.url;
-                        link.target = '_blank';
-                        link.rel = 'noopener noreferrer';
-                        link.style.position = 'absolute';
-                        link.style.left = left + 'px';
-                        link.style.top = top + 'px';
-                        link.style.width = width + 'px';
-                        link.style.height = height + 'px';
-                        link.style.pointerEvents = 'auto';
-                        link.style.cursor = 'pointer';
-                        link.style.background = 'transparent';
-                        link.style.zIndex = '3';
-
-                        link.addEventListener('mouseenter', () => {
-                            link.style.background = 'rgba(0, 100, 255, 0.1)';
-                        });
-                        link.addEventListener('mouseleave', () => {
+                            const link = document.createElement('a');
+                            link.href = annot.url;
+                            link.target = '_blank';
+                            link.rel = 'noopener noreferrer';
+                            link.style.position = 'absolute';
+                            link.style.left = left + 'px';
+                            link.style.top = top + 'px';
+                            link.style.width = width + 'px';
+                            link.style.height = height + 'px';
+                            link.style.pointerEvents = 'auto';
+                            link.style.cursor = 'pointer';
                             link.style.background = 'transparent';
-                        });
+                            link.style.zIndex = '3';
 
-                        annotationLayerDiv.appendChild(link);
+                            link.addEventListener('mouseenter', () => {
+                                link.style.background = 'rgba(0, 100, 255, 0.1)';
+                            });
+                            link.addEventListener('mouseleave', () => {
+                                link.style.background = 'transparent';
+                            });
+
+                            annotationLayerDiv.appendChild(link);
+                            return;
+                        }
+
+                        // --- Enlace interno (índice / dest) ---
+                        // PDF.js devuelve annot.dest como array [ref] o [pageIndex, ...]
+                        if (annot.subtype === 'Link' && annot.dest) {
+                            const rect = annot.rect;
+                            if (!rect || rect.length < 4) return;
+
+                            const [x1, y1, x2, y2] = rect;
+                            const p1 = viewport.convertToViewportPoint(x1, y1);
+                            const p2 = viewport.convertToViewportPoint(x2, y2);
+
+                            const left = Math.min(p1[0], p2[0]);
+                            const top = Math.min(p1[1], p2[1]);
+                            const width = Math.abs(p2[0] - p1[0]);
+                            const height = Math.abs(p2[1] - p1[1]);
+                            if (width === 0 || height === 0) return;
+
+                            // Resolver el destino a un número de página (1-based)
+                            const targetPage = await resolveDestToPage(pdf, annot.dest);
+
+                            const link = document.createElement('a');
+                            link.href = 'javascript:void(0)';
+                            link.style.position = 'absolute';
+                            link.style.left = left + 'px';
+                            link.style.top = top + 'px';
+                            link.style.width = width + 'px';
+                            link.style.height = height + 'px';
+                            link.style.pointerEvents = 'auto';
+                            link.style.cursor = 'pointer';
+                            link.style.background = 'transparent';
+                            link.style.zIndex = '3';
+
+                            link.addEventListener('mouseenter', () => {
+                                link.style.background = 'rgba(0, 100, 255, 0.1)';
+                            });
+                            link.addEventListener('mouseleave', () => {
+                                link.style.background = 'transparent';
+                            });
+
+                            link.addEventListener('click', (ev) => {
+                                ev.preventDefault();
+                                if (targetPage && pageWrappers[targetPage]) {
+                                    pageWrappers[targetPage].scrollIntoView({
+                                        behavior: 'smooth',
+                                        block: 'start'
+                                    });
+                                }
+                            });
+
+                            annotationLayerDiv.appendChild(link);
+                        }
                     });
                 }
+
+                // Última comprobación antes del intercambio atómico
+                if (myToken !== renderToken) return;
+                container.replaceChildren(frag);
+
             } catch (e) {
-                if (e.name === 'RenderingCancelledException') {
-                    return;
+                if (e && e.name === 'RenderingCancelledException') {
+                    return; // cancelación normal
                 }
                 console.error('Error al cargar PDF:', e);
-                document.getElementById('pdf-container').innerHTML = '<p>No se pudo cargar la presentación.</p>';
+                // Solo mostrar error si esta tarea sigue siendo la actual
+                if (myToken === renderToken) {
+                    container.innerHTML = '<p>No se pudo cargar la presentación.</p>';
+                }
             }
+        }
+
+        // Resuelve annot.dest a un número de página (1-based)
+        async function resolveDestToPage(pdf, dest) {
+            try {
+                let explicitDest = dest;
+                // dest puede ser un string (nombre de destino) o un array
+                if (typeof dest === 'string') {
+                    explicitDest = await pdf.getDestination(dest);
+                } else if (Array.isArray(dest) && typeof dest[0] === 'string') {
+                    explicitDest = await pdf.getDestination(dest[0]);
+                }
+                if (!Array.isArray(explicitDest) || explicitDest.length === 0) return null;
+
+                const ref = explicitDest[0];
+                if (ref && typeof ref === 'object') {
+                    // Es una referencia indirecta al objeto página
+                    const pageIndex = await pdf.getPageIndex(ref);
+                    return pageIndex + 1; // 1-based
+                } else if (typeof ref === 'number') {
+                    return ref + 1; // ya es índice de página (0-based) -> 1-based
+                }
+            } catch (err) {
+                console.warn('No se pudo resolver destino interno:', dest, err);
+            }
+            return null;
         }
 
         function debounce(func, wait) {
@@ -198,7 +305,11 @@
         window.addEventListener('resize', reRender);
         window.addEventListener('orientationchange', reRender);
 
-        renderPDFWithLinks();
+        // Pequeño retardo inicial para que el WebView de LinkedIn asiente el layout
+        // antes de medir el ancho del contenedor.
+        setTimeout(() => {
+            renderPDFWithLinks();
+        }, 100);
     </script>
 
 </body>
